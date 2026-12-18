@@ -1,0 +1,14 @@
+# Visual Studio
+.vs/
+x64/
+Debug/
+Release/
+*.user
+*.exe
+*.obj
+*.pdb
+*.ilk
+
+# Файлы, которые создаёт программа
+archive.txt
+archive_sorted.txt
