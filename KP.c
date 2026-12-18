@@ -6,6 +6,10 @@
 
 #define MAX_NODE_LENGTH 32
 #define MAX_LINE_LENGTH 256
+#define BUFFER_CAPACITY 100
+#define ARCHIVE_INTERVAL 60
+#define ARCHIVE_RECORDS 50
+#define ARCHIVE_FILL_PERCENT 80
 #define MINUTES_IN_DAY 1440
 #define INITIAL_CAPACITY 16
 
@@ -41,6 +45,8 @@ int parseEvent(const char* input, Event* event);
 int addEvent(EventList* list, Event event);
 void freeList(EventList* list);
 int isDuplicate(const EventList* history, Event event);
+int getInterval(const Event* buffer, int count);
+int countArchiveConditions(const Event* buffer, int count);
 
 // Главная функция программы
 int main(void) {
@@ -171,4 +177,39 @@ int isDuplicate(const EventList* history, Event event) {
         }
     }
     return 0;
+}
+
+// Интервал между первой и последней записью буфера с учётом полуночи
+int getInterval(const Event* buffer, int count) {
+    if (count == 0) {
+        return 0;
+    }
+
+    int interval = getTime(buffer[count - 1]) - getTime(buffer[0]);
+    if (interval < 0) {
+        interval += MINUTES_IN_DAY;
+    }
+    return interval;
+}
+
+// Подсчёт выполненных условий регламента архивации
+int countArchiveConditions(const Event* buffer, int count) {
+    int conditions = 0;
+
+    // Условие 1: прошло не менее 60 минут
+    if (getInterval(buffer, count) >= ARCHIVE_INTERVAL) {
+        conditions++;
+    }
+
+    // Условие 2: накоплено не менее 50 записей
+    if (count >= ARCHIVE_RECORDS) {
+        conditions++;
+    }
+
+    // Условие 3: буфер заполнен не менее чем на 80%
+    if (count * 100 >= BUFFER_CAPACITY * ARCHIVE_FILL_PERCENT) {
+        conditions++;
+    }
+
+    return conditions;
 }
