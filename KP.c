@@ -14,6 +14,7 @@
 #define MINUTES_IN_DAY 1440
 #define INITIAL_CAPACITY 16
 #define ARCHIVE_FILE "archive.txt"
+#define SORTED_FILE "archive_sorted.txt"
 #define DEFAULT_INPUT_FILE "events.txt"
 
 // Событие облачного шлюза
@@ -56,8 +57,16 @@ void processEvent(Event event, EventList* history, Event* buffer, int* bufferCou
 void inputEvents(FILE* stream, int interactive, EventList* history, Statistics* stats);
 void inputFromKeyboard(EventList* history, Statistics* stats);
 void inputFromFile(EventList* history, Statistics* stats);
+int loadArchive(EventList* list);
 void sortByTime(Event* events, int count);
 int findClosest(const Event* events, int count, int value);
+void printEvent(Event event);
+void showArchive(void);
+void sortArchive(void);
+void searchArchive(void);
+void clearArchive(EventList* history);
+void printStatistics(const Statistics* stats);
+int readMenuChoice(void);
 
 // Главная функция программы
 int main(void) {
@@ -66,23 +75,47 @@ int main(void) {
     EventList history = { NULL, 0, 0 };
     Statistics stats = { 0, 0, 0, 0, 0 };
 
+    int loaded = loadArchive(&history);
+    if (loaded < 0) {
+        printf("Ошибка выделения памяти!\n");
+        return 1;
+    }
+
     printf("Система облачных шлюзов. Архив событий.\n");
-    printf("1 - ввод с клавиатуры, 2 - загрузка из файла: ");
+    printf("Из архива загружено записей для контроля дубликатов: %d\n", loaded);
 
-    char input[MAX_LINE_LENGTH];
-    if (readInputLine(stdin, input, sizeof(input)) && strcmp(input, "2") == 0) {
-        inputFromFile(&history, &stats);
+    int choice = -1;
+    while (choice != 0) {
+        printf("\n========== МЕНЮ ==========\n");
+        printf("1. Ввод событий с клавиатуры\n");
+        printf("2. Загрузка событий из файла\n");
+        printf("3. Просмотр архива\n");
+        printf("4. Сортировка архива по времени\n");
+        printf("5. Поиск записи по числу запросов\n");
+        printf("6. Статистика\n");
+        printf("7. Очистка архива\n");
+        printf("0. Выход\n");
+        printf("Ваш выбор: ");
+
+        choice = readMenuChoice();
+        printf("\n");
+
+        switch (choice) {
+        case 1: inputFromKeyboard(&history, &stats); break;
+        case 2: inputFromFile(&history, &stats); break;
+        case 3: showArchive(); break;
+        case 4: sortArchive(); break;
+        case 5: searchArchive(); break;
+        case 6: printStatistics(&stats); break;
+        case 7: clearArchive(&history); break;
+        case 0: break;
+        default: printf("Нет такого пункта меню.\n");
+        }
     }
-    else {
-        inputFromKeyboard(&history, &stats);
-    }
 
-    printf("\nПолучено событий: %d\n", stats.received);
-    printf("Ошибочных строк: %d\n", stats.errors);
-    printf("Отброшено дубликатов: %d\n", stats.duplicates);
-    printf("Записано в архив: %d\n", stats.archived);
-
+    printStatistics(&stats);
     freeList(&history);
+    printf("\nПрограмма завершена.\n");
     return 0;
 }
 
@@ -351,6 +384,29 @@ void inputFromFile(EventList* history, Statistics* stats) {
     printf("Из файла %s обработано событий: %d\n", fileName, stats->received - before);
 }
 
+// Чтение архивного файла в динамический массив
+int loadArchive(EventList* list) {
+    FILE* file = fopen(ARCHIVE_FILE, "r");
+    if (file == NULL) {
+        return 0;
+    }
+
+    char input[MAX_LINE_LENGTH];
+    Event event;
+
+    while (readInputLine(file, input, sizeof(input))) {
+        if (parseEvent(input, &event) == 1) {
+            if (!addEvent(list, event)) {
+                fclose(file);
+                return -1;
+            }
+        }
+    }
+
+    fclose(file);
+    return list->count;
+}
+
 // Сортировка вставками по времени по возрастанию
 void sortByTime(Event* events, int count) {
     for (int i = 1; i < count; i++) {
@@ -383,4 +439,121 @@ int findClosest(const Event* events, int count, int value) {
     }
 
     return best;
+}
+
+// Вывод одного события
+void printEvent(Event event) {
+    printf("%02d:%02d %-12s %8d %8d\n",
+        event.h, event.m, event.node, event.requests, event.latency);
+}
+
+// Просмотр содержимого архива
+void showArchive(void) {
+    EventList archive = { NULL, 0, 0 };
+
+    if (loadArchive(&archive) <= 0) {
+        printf("Архив пуст.\n");
+        freeList(&archive);
+        return;
+    }
+
+    printf("Время Узел          Запросы Задержка\n");
+    for (int i = 0; i < archive.count; i++) {
+        printEvent(archive.items[i]);
+    }
+    printf("Всего записей в архиве: %d\n", archive.count);
+
+    freeList(&archive);
+}
+
+// Сортировка архива и сохранение результата в отдельный файл
+void sortArchive(void) {
+    EventList archive = { NULL, 0, 0 };
+
+    if (loadArchive(&archive) <= 0) {
+        printf("Архив пуст.\n");
+        freeList(&archive);
+        return;
+    }
+
+    sortByTime(archive.items, archive.count);
+
+    printf("Архив, отсортированный по времени:\n");
+    printf("Время Узел          Запросы Задержка\n");
+    for (int i = 0; i < archive.count; i++) {
+        printEvent(archive.items[i]);
+    }
+
+    if (writeEvents(SORTED_FILE, "w", archive.items, archive.count)) {
+        printf("Результат сохранён в файл %s\n", SORTED_FILE);
+    }
+
+    freeList(&archive);
+}
+
+// Поиск записи архива по числу запросов
+void searchArchive(void) {
+    EventList archive = { NULL, 0, 0 };
+
+    if (loadArchive(&archive) <= 0) {
+        printf("Архив пуст.\n");
+        freeList(&archive);
+        return;
+    }
+
+    char input[MAX_LINE_LENGTH];
+    int value;
+    char extra;
+
+    printf("Введите число запросов: ");
+    if (!readInputLine(stdin, input, sizeof(input)) ||
+        sscanf(input, "%d %c", &value, &extra) != 1 || value < 0) {
+        printf("Ошибка: нужно неотрицательное целое число.\n");
+        freeList(&archive);
+        return;
+    }
+
+    int index = findClosest(archive.items, archive.count, value);
+    printf("Ближайшая запись (отклонение %d):\n",
+        abs(archive.items[index].requests - value));
+    printEvent(archive.items[index]);
+
+    freeList(&archive);
+}
+
+// Очистка архивного файла и истории дубликатов
+void clearArchive(EventList* history) {
+    if (!writeEvents(ARCHIVE_FILE, "w", NULL, 0)) {
+        return;
+    }
+
+    history->count = 0;
+    printf("Архив очищен.\n");
+}
+
+// Вывод итоговой статистики
+void printStatistics(const Statistics* stats) {
+    printf("Статистика сеанса:\n");
+    printf("Получено событий: %d\n", stats->received);
+    printf("Ошибочных строк: %d\n", stats->errors);
+    printf("Отброшено дубликатов: %d\n", stats->duplicates);
+    printf("Записано в архив: %d\n", stats->archived);
+    printf("Сбросов буфера в архив: %d\n", stats->batches);
+}
+
+// Чтение номера пункта меню
+int readMenuChoice(void) {
+    char input[MAX_LINE_LENGTH];
+    int choice;
+    char extra;
+
+    if (!readInputLine(stdin, input, sizeof(input))) {
+        return 0;
+    }
+
+    if (sscanf(input, "%d %c", &choice, &extra) != 1) {
+        return -1;
+    }
+
+    return choice;
 }
