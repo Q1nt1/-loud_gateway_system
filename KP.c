@@ -56,6 +56,8 @@ void processEvent(Event event, EventList* history, Event* buffer, int* bufferCou
 void inputEvents(FILE* stream, int interactive, EventList* history, Statistics* stats);
 void inputFromKeyboard(EventList* history, Statistics* stats);
 void inputFromFile(EventList* history, Statistics* stats);
+void sortByTime(Event* events, int count);
+int findClosest(const Event* events, int count, int value);
 
 // Главная функция программы
 int main(void) {
@@ -347,4 +349,38 @@ void inputFromFile(EventList* history, Statistics* stats) {
     inputEvents(file, 0, history, stats);
     fclose(file);
     printf("Из файла %s обработано событий: %d\n", fileName, stats->received - before);
+}
+
+// Сортировка вставками по времени по возрастанию
+void sortByTime(Event* events, int count) {
+    for (int i = 1; i < count; i++) {
+        Event key = events[i];
+        int j = i - 1;
+
+        while (j >= 0 && getTime(events[j]) > getTime(key)) {
+            events[j + 1] = events[j];
+            j--;
+        }
+        events[j + 1] = key;
+    }
+}
+
+// Поиск записи, ближайшей к заданному числу запросов
+int findClosest(const Event* events, int count, int value) {
+    if (count == 0) {
+        return -1;
+    }
+
+    int best = 0;
+    int bestDifference = abs(events[0].requests - value);
+
+    for (int i = 1; i < count; i++) {
+        int difference = abs(events[i].requests - value);
+        if (difference < bestDifference) {
+            bestDifference = difference;
+            best = i;
+        }
+    }
+
+    return best;
 }
