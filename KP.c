@@ -10,8 +10,11 @@
 #define ARCHIVE_INTERVAL 60
 #define ARCHIVE_RECORDS 50
 #define ARCHIVE_FILL_PERCENT 80
+#define REQUIRED_CONDITIONS 2
 #define MINUTES_IN_DAY 1440
 #define INITIAL_CAPACITY 16
+#define ARCHIVE_FILE "archive.txt"
+#define DEFAULT_INPUT_FILE "events.txt"
 
 // Событие облачного шлюза
 typedef struct {
@@ -47,6 +50,12 @@ void freeList(EventList* list);
 int isDuplicate(const EventList* history, Event event);
 int getInterval(const Event* buffer, int count);
 int countArchiveConditions(const Event* buffer, int count);
+int writeEvents(const char* fileName, const char* mode, const Event* events, int count);
+void flushBuffer(Event* buffer, int* bufferCount, Statistics* stats);
+void processEvent(Event event, EventList* history, Event* buffer, int* bufferCount, Statistics* stats);
+void inputEvents(FILE* stream, int interactive, EventList* history, Statistics* stats);
+void inputFromKeyboard(EventList* history, Statistics* stats);
+void inputFromFile(EventList* history, Statistics* stats);
 
 // Главная функция программы
 int main(void) {
@@ -54,35 +63,22 @@ int main(void) {
 
     EventList history = { NULL, 0, 0 };
     Statistics stats = { 0, 0, 0, 0, 0 };
-    char input[MAX_LINE_LENGTH];
-    Event event;
 
     printf("Система облачных шлюзов. Архив событий.\n");
-    printf("Формат записи: час:минута узел запросы задержка\n");
-    printf("Для завершения ввода оставьте строку пустой.\n\n");
+    printf("1 - ввод с клавиатуры, 2 - загрузка из файла: ");
 
-    while (readInputLine(stdin, input, sizeof(input)) && input[0] != '\0') {
-        if (parseEvent(input, &event) != 1) {
-            stats.errors++;
-            printf("Ошибка формата записи. Пропуск события.\n");
-            continue;
-        }
-
-        stats.received++;
-        if (isDuplicate(&history, event)) {
-            stats.duplicates++;
-            printf("Дубликат отброшен.\n");
-        }
-        else if (!addEvent(&history, event)) {
-            printf("Ошибка выделения памяти!\n");
-            break;
-        }
+    char input[MAX_LINE_LENGTH];
+    if (readInputLine(stdin, input, sizeof(input)) && strcmp(input, "2") == 0) {
+        inputFromFile(&history, &stats);
+    }
+    else {
+        inputFromKeyboard(&history, &stats);
     }
 
     printf("\nПолучено событий: %d\n", stats.received);
     printf("Ошибочных строк: %d\n", stats.errors);
     printf("Отброшено дубликатов: %d\n", stats.duplicates);
-    printf("Уникальных событий: %d\n", history.count);
+    printf("Записано в архив: %d\n", stats.archived);
 
     freeList(&history);
     return 0;
@@ -212,4 +208,143 @@ int countArchiveConditions(const Event* buffer, int count) {
     }
 
     return conditions;
+}
+
+// Запись массива событий в текстовый файл
+int writeEvents(const char* fileName, const char* mode, const Event* events, int count) {
+    FILE* file = fopen(fileName, mode);
+    if (file == NULL) {
+        printf("Ошибка открытия файла %s!\n", fileName);
+        return 0;
+    }
+
+    for (int i = 0; i < count; i++) {
+        fprintf(file, "%02d:%02d %s %d %d\n",
+            events[i].h,
+            events[i].m,
+            events[i].node,
+            events[i].requests,
+            events[i].latency);
+    }
+
+    fclose(file);
+    return 1;
+}
+
+// Сброс буфера в архив
+void flushBuffer(Event* buffer, int* bufferCount, Statistics* stats) {
+    if (*bufferCount == 0) {
+        return;
+    }
+
+    if (writeEvents(ARCHIVE_FILE, "a", buffer, *bufferCount)) {
+        printf(">>> В архив записано событий: %d\n", *bufferCount);
+        stats->archived += *bufferCount;
+        stats->batches++;
+        *bufferCount = 0;
+    }
+}
+
+// Обработка одного корректного события
+void processEvent(Event event, EventList* history, Event* buffer, int* bufferCount, Statistics* stats) {
+    stats->received++;
+
+    if (isDuplicate(history, event)) {
+        stats->duplicates++;
+        printf("Дубликат: %02d:%02d %s %d %d отброшен.\n",
+            event.h, event.m, event.node, event.requests, event.latency);
+        return;
+    }
+
+    if (!addEvent(history, event)) {
+        printf("Ошибка выделения памяти! Событие не сохранено.\n");
+        return;
+    }
+
+    buffer[*bufferCount] = event;
+    (*bufferCount)++;
+
+    int conditions = countArchiveConditions(buffer, *bufferCount);
+    if (conditions >= REQUIRED_CONDITIONS || *bufferCount == BUFFER_CAPACITY) {
+        printf(">>> Регламент: %d мин, %d записей, заполнение %d%% (условий %d из 3).\n",
+            getInterval(buffer, *bufferCount),
+            *bufferCount,
+            *bufferCount * 100 / BUFFER_CAPACITY,
+            conditions);
+        flushBuffer(buffer, bufferCount, stats);
+    }
+}
+
+// Приём потока событий с клавиатуры или из файла
+void inputEvents(FILE* stream, int interactive, EventList* history, Statistics* stats) {
+    Event* buffer = (Event*)malloc(BUFFER_CAPACITY * sizeof(Event));
+    if (buffer == NULL) {
+        printf("Ошибка выделения памяти!\n");
+        return;
+    }
+
+    int bufferCount = 0;
+    int lineNumber = 0;
+    int running = 1;
+    char input[MAX_LINE_LENGTH];
+    Event event;
+
+    while (running && readInputLine(stream, input, sizeof(input))) {
+        lineNumber++;
+
+        if (input[0] == '\0') {
+            // Пустая строка завершает ввод с клавиатуры, в файле пропускается
+            if (interactive) {
+                running = 0;
+            }
+        }
+        else if (parseEvent(input, &event) == 1) {
+            processEvent(event, history, buffer, &bufferCount, stats);
+        }
+        else {
+            stats->errors++;
+            if (interactive) {
+                printf("Ошибка формата записи. Пропуск события.\n");
+            }
+            else {
+                printf("Строка %d: ошибка формата, пропуск.\n", lineNumber);
+            }
+        }
+    }
+
+    // Остаток буфера сохраняется при завершении ввода
+    flushBuffer(buffer, &bufferCount, stats);
+    free(buffer);
+}
+
+// Ввод событий с клавиатуры
+void inputFromKeyboard(EventList* history, Statistics* stats) {
+    printf("Формат записи: час:минута узел запросы задержка\n");
+    printf("Пример: 09:15 gw-eu1 1200 45\n");
+    printf("Для завершения ввода оставьте строку пустой.\n\n");
+    inputEvents(stdin, 1, history, stats);
+}
+
+// Загрузка событий из текстового файла
+void inputFromFile(EventList* history, Statistics* stats) {
+    char fileName[MAX_LINE_LENGTH];
+
+    printf("Имя файла (Enter - %s): ", DEFAULT_INPUT_FILE);
+    if (!readInputLine(stdin, fileName, sizeof(fileName))) {
+        return;
+    }
+    if (fileName[0] == '\0') {
+        strcpy(fileName, DEFAULT_INPUT_FILE);
+    }
+
+    FILE* file = fopen(fileName, "r");
+    if (file == NULL) {
+        printf("Не удалось открыть файл %s.\n", fileName);
+        return;
+    }
+
+    int before = stats->received;
+    inputEvents(file, 0, history, stats);
+    fclose(file);
+    printf("Из файла %s обработано событий: %d\n", fileName, stats->received - before);
 }
