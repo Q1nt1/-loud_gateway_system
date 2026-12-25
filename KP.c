@@ -1,8 +1,11 @@
-﻿#define _CRT_SECURE_NO_WARNINGS
+#define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <locale.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #define MAX_NODE_LENGTH 32
 #define MAX_LINE_LENGTH 256
@@ -70,7 +73,11 @@ int readMenuChoice(void);
 
 // Главная функция программы
 int main(void) {
-    setlocale(LC_ALL, "Russian");
+#ifdef _WIN32
+    // Консоль Windows переводится в UTF-8, в той же кодировке записаны строки программы
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+#endif
 
     EventList history = { NULL, 0, 0 };
     Statistics stats = { 0, 0, 0, 0, 0 };
